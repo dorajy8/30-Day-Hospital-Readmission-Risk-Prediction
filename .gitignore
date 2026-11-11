@@ -1,0 +1,7 @@
+# MIMIC data and derived databases — never commit (PhysioNet data use terms)
+data/
+*.db
+*.sqlite
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
