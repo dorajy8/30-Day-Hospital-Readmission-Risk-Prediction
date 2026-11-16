@@ -1,5 +1,7 @@
-# Python deps for the notebooks (the loader script needs only the standard library)
+# Python deps for the notebooks (the loader and pipeline scripts need only the standard library).
+# Exact tested versions are pinned in requirements-lock.txt.
 pandas>=2.2
 numpy>=1.26
 matplotlib>=3.8
+scikit-learn>=1.5   # grouped cross-validation and models (next step)
 jupyter

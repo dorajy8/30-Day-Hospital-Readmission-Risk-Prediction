@@ -52,13 +52,37 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "edouttime": "TEXT",
         "hospital_expire_flag": "INTEGER",
     },
+    "diagnoses_icd": {
+        "subject_id": "INTEGER", "hadm_id": "INTEGER", "seq_num": "INTEGER",
+        "icd_code": "TEXT", "icd_version": "INTEGER",
+    },
+    "d_icd_diagnoses": {"icd_code": "TEXT", "icd_version": "INTEGER", "long_title": "TEXT"},
+    "procedures_icd": {
+        "subject_id": "INTEGER", "hadm_id": "INTEGER", "seq_num": "INTEGER",
+        "chartdate": "TEXT", "icd_code": "TEXT", "icd_version": "INTEGER",
+    },
+    "d_icd_procedures": {"icd_code": "TEXT", "icd_version": "INTEGER", "long_title": "TEXT"},
+    "labevents": {
+        "labevent_id": "INTEGER PRIMARY KEY", "subject_id": "INTEGER", "hadm_id": "INTEGER",
+        "specimen_id": "INTEGER", "itemid": "INTEGER", "order_provider_id": "TEXT",
+        "charttime": "TEXT", "storetime": "TEXT", "value": "TEXT", "valuenum": "REAL",
+        "valueuom": "TEXT", "ref_range_lower": "REAL", "ref_range_upper": "REAL",
+        "flag": "TEXT", "priority": "TEXT", "comments": "TEXT",
+    },
+    "d_labitems": {"itemid": "INTEGER PRIMARY KEY", "label": "TEXT", "fluid": "TEXT", "category": "TEXT"},
 }
 
-INDEXES: dict[str, list[str]] = {
+# Single-column indexes, or tuples for composite indexes.
+INDEXES: dict[str, list] = {
     "admissions": ["subject_id", "admittime"],
+    "diagnoses_icd": ["hadm_id", "subject_id"],
+    "procedures_icd": ["hadm_id", "subject_id"],
+    "labevents": [("subject_id", "itemid", "charttime")],
 }
 
 DEFAULT_TABLES = ["patients", "admissions"]
+FEATURE_TABLES = ["patients", "admissions", "diagnoses_icd", "d_icd_diagnoses",
+                  "procedures_icd", "d_icd_procedures", "labevents", "d_labitems"]
 
 
 def find_file(data_dir: Path, table: str) -> Path:
@@ -88,7 +112,11 @@ def convert(value: str, sql_type: str):
     return value
 
 
-def load_table(conn: sqlite3.Connection, data_dir: Path, table: str) -> int:
+def load_table(conn: sqlite3.Connection, data_dir: Path, table: str,
+               lab_itemids: set[int] | None = None) -> int:
+    """Load one CSV into SQLite. For labevents, `lab_itemids` keeps only those
+    lab items, which shrinks the full MIMIC-IV labevents (~118M rows) to the
+    few million rows the features actually use."""
     path = find_file(data_dir, table)
     with open_csv(path) as f:
         reader = csv.reader(f)
@@ -107,9 +135,13 @@ def load_table(conn: sqlite3.Connection, data_dir: Path, table: str) -> int:
         insert = f'INSERT INTO "{table}" VALUES ({placeholders})'
         col_types = [types[c] for c in header]
 
+        item_pos = header.index("itemid") if (lab_itemids and table == "labevents") else None
+
         n = 0
         batch = []
         for row in reader:
+            if item_pos is not None and int(row[item_pos]) not in lab_itemids:
+                continue
             batch.append([convert(v, t) for v, t in zip(row, col_types)])
             if len(batch) >= 50_000:
                 conn.executemany(insert, batch)
@@ -119,10 +151,14 @@ def load_table(conn: sqlite3.Connection, data_dir: Path, table: str) -> int:
             conn.executemany(insert, batch)
             n += len(batch)
 
-    for col in INDEXES.get(table, []):
-        conn.execute(f'CREATE INDEX IF NOT EXISTS idx_{table}_{col} ON "{table}"("{col}")')
+    for cols in INDEXES.get(table, []):
+        cols = (cols,) if isinstance(cols, str) else cols
+        name = f"idx_{table}_{'_'.join(cols)}"
+        col_sql = ", ".join(f'"{c}"' for c in cols)
+        conn.execute(f'CREATE INDEX IF NOT EXISTS {name} ON "{table}"({col_sql})')
     conn.commit()
-    print(f"  loaded {table:<12} {n:>8,} rows  <- {path}")
+    note = f" (filtered to {len(lab_itemids)} lab items)" if item_pos is not None else ""
+    print(f"  loaded {table:<17} {n:>10,} rows{note}  <- {path}")
     return n
 
 
@@ -130,8 +166,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data-dir", type=Path, default=Path("data/raw"))
     ap.add_argument("--db", type=Path, default=Path("data/mimic_demo.db"))
-    ap.add_argument("--tables", nargs="+", default=DEFAULT_TABLES)
+    ap.add_argument("--tables", nargs="+", default=DEFAULT_TABLES,
+                    help="tables to load; use 'features' for every table the feature pipeline needs")
+    ap.add_argument("--lab-itemids", type=int, nargs="*", default=None,
+                    help="keep only these labevents itemids (recommended for the full dataset)")
     args = ap.parse_args()
+    if args.tables == ["features"]:
+        args.tables = FEATURE_TABLES
 
     if not args.data_dir.exists():
         print(f"Data directory not found: {args.data_dir}", file=sys.stderr)
@@ -140,8 +181,9 @@ def main() -> int:
 
     print(f"Writing {args.db}")
     with sqlite3.connect(args.db) as conn:
+        lab_filter = set(args.lab_itemids) if args.lab_itemids else None
         for table in args.tables:
-            load_table(conn, args.data_dir, table)
+            load_table(conn, args.data_dir, table, lab_filter)
     return 0
 
 
