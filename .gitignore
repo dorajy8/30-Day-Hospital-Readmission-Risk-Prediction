@@ -5,3 +5,6 @@ data/
 __pycache__/
 .ipynb_checkpoints/
 .DS_Store
+
+# Literature-review source notes (kept locally; the summary is in reports/)
+research_notes/
