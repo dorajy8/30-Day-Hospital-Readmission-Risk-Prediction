@@ -58,3 +58,8 @@ jupyter lab
 1. `01_eda_readmission_label.ipynb`: the label, its base rate, concentration in frequent returners, and rates by subgroup
 2. `02_eda_timeline_and_returns.ipynb`: timestamp integrity, gaps between stays, and time to return
 3. `03_feature_engineering.ipynb`: feature rationale, lab screen, univariate ranking, redundancy, and a first shortlist
+4. `04_baseline_models.ipynb`: logistic regression on the 5-feature shortlist vs LACE, HOSPITAL, Naive Bayes and no-skill, using repeated patient-grouped CV (AUROC, AUPRC, Brier, calibration), plus a missing-data sensitivity check
+5. `05_tuned_ridge_and_recalibrated_nb.ipynb`: ridge logistic regression with the penalty tuned by nested patient-grouped CV, and Naive Bayes with in-fold Platt recalibration, compared with notebook 04 on the same splits (adds calibration intercept, top-20% sensitivity/PPV and a decision curve)
+6. `06_death_sensitivity_analyses.ipynb`: the notebook-05 models re-run with post-discharge death coded 0 (primary), excluded, or folded into a readmission-or-death outcome, plus cumulative incidence of readmission vs death
+
+`reports/Readmission prediction methods review.md` summarises the literature on readmission baselines, ML methods, missing data, sensitivity analyses and competing risks, with references.
