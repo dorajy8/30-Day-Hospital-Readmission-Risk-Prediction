@@ -58,6 +58,7 @@ With 43 events, the usual guide of about 10 events per predictor allows **about 
 | **HOSPITAL** (Donzé 2013) | Points for low **H**aemoglobin, **O**ncology discharge, low **S**odium, **P**rocedure during stay, **I**ndex admission urgent, **A**dmissions in past year, **L**ength of stay ≥ 5 days (0–13). The oncology item cannot be derived here, so this is a *partial* score |
 | **Logistic regression** | The 5 features, median imputation and standardisation. Ridge (L2) penalty strength tuned by nested patient-grouped CV on log-loss |
 | **Naive Bayes** | Gaussian Naive Bayes on the 5 features, with in-fold Platt recalibration of its probabilities |
+| **Gradient boosting** | Boosted trees (`HistGradientBoostingClassifier`) on the same 5 features. Depth, number of trees and leaf size tuned by nested patient-grouped CV on log-loss. A side check also fits it on all 62 candidates |
 
 LACE and HOSPITAL are point totals, not probabilities. Each is converted to a risk by a one-variable logistic regression fitted on the training fold only, so all models are compared on the same probability scale.
 
@@ -81,6 +82,8 @@ Mean over 20 repeats (2.5th–97.5th percentile across repeats in brackets):
 |---|---|---|---|---|
 | **Logistic regression (tuned ridge)** | **0.68** (0.65–0.71) | 0.33 | **0.153** | 1.08 |
 | **Naive Bayes (recalibrated)** | **0.69** (0.67–0.71) | 0.34 | **0.152** | 1.09 |
+| Gradient boosting (5 features) | 0.68 (0.63–0.72) | 0.30 | 0.156 | 0.75 |
+| Gradient boosting (all 62 candidates) | 0.63 (0.58–0.67) | 0.27 | 0.159 | 0.68 |
 | HOSPITAL (partial, recalibrated) | 0.64 (0.63–0.66) | 0.31 | 0.155 | 0.90 |
 | LACE (recalibrated) | 0.59 (0.56–0.60) | 0.24 | 0.161 | 0.63 |
 | No-skill (predict 20% for all) | — | 0.20 | 0.162 | — |
@@ -92,6 +95,10 @@ Mean over 20 repeats (2.5th–97.5th percentile across repeats in brackets):
   - Against LACE: ahead by **+0.095** (+0.057 to +0.122), higher in every repeat.
   - Its probabilities are as well calibrated as HOSPITAL's.
 - **Logistic regression and Naive Bayes are statistically tied.** The difference is 0.012 AUROC, with an interval crossing 0. The logistic regression is preferred as the main model: it is simpler, its coefficients are interpretable, and it does not rely on Naive Bayes' independence assumption, which these correlated features violate.
+- **Boosted trees add nothing at this sample size.**
+  - On the same 5 features, gradient boosting ties the logistic regression in ranking (−0.001 AUROC, −0.055 to +0.049). Its probabilities are too extreme (slope 0.75), and it catches the same number of readmissions or slightly fewer (table below).
+  - Given all 62 candidates, it does worse: AUROC 0.63, lower than the logistic regression in every repeat (−0.048). It leans mostly on RDW. With 0.7 events per candidate, the trees fit noise. This supports the 5-feature shortlist.
+  - Trees need more events to find interactions and non-linear effects, so they are worth re-testing on the full MIMIC-IV.
 - **Two fixes mattered more than the choice of algorithm.**
   - With the default penalty, the logistic regression's predictions were too extreme (slope 0.56, AUROC 0.65). Tuning the penalty fixed both, giving slope 1.08 and AUROC 0.68.
   - Raw Naive Bayes had AUROC 0.70 but probabilities worse than no-skill (Brier 0.196). Recalibration repaired it.
@@ -102,19 +109,23 @@ Mean over 20 repeats (2.5th–97.5th percentile across repeats in brackets):
 
   Our lower LACE and HOSPITAL values are expected: MIMIC sees only one hospital, so it undercounts the prior-visit items both scores rely on. Details and references are in [`reports/Readmission prediction methods review.md`](reports/Readmission%20prediction%20methods%20review.md).
 
-### How many readmitted patients are caught?
+### Recall for readmissions: how many readmitted patients are caught?
 
-A hospital usually has capacity to follow up only some discharges, for example with a call, a pharmacist review or an early clinic visit. The table shows how many of the **43 readmissions** each model catches when the highest-risk stays are flagged (averaged over 20 repeats; sensitivity and PPV in brackets).
+The clinical question is "are we capturing the people we need to capture?" That is **recall (sensitivity) for the readmitted class**: of the 43 patients who *were* readmitted, how many did the model flag? Recall depends on where the cut-off is set, so it is shown at several cut-offs.
 
-| Discharges flagged | Logistic regression | Naive Bayes | HOSPITAL | LACE | Random flagging |
-|---|---|---|---|---|---|
-| Top 10% (21 stays) | 6 (14%, PPV 29%) | 7 (17%, 34%) | 8 (20%, 40%) | 3 (7%, 14%) | 4 (10%, 20%) |
-| Top 20% (42 stays) | 14 (32%, PPV 32%) | 15 (34%, 35%) | 15 (34%, 35%) | 9 (20%, 21%) | 9 (20%, 20%) |
-| Top 30% (64 stays) | **22 (51%, PPV 34%)** | 21 (50%, 33%) | 19 (45%, 30%) | 16 (38%, 25%) | 13 (30%, 20%) |
-| Top 50% (106 stays) | **32 (75%, PPV 30%)** | 32 (75%, 31%) | 28 (66%, 27%) | 29 (68%, 27%) | 22 (50%, 20%) |
-| Predicted risk ≥ 20% | 29 of 43 from 92 flagged (67%, PPV 31%) | 31 from 98 (72%, 32%) | 25 from 88 (58%, 29%) | 27 from 98 (63%, 28%) | — |
+A hospital usually has capacity to follow up only some discharges, for example with a call, a pharmacist review or an early clinic visit. The table shows how many of the **43 readmissions** each model catches when the highest-risk stays are flagged (averaged over 20 repeats; recall and PPV in brackets).
+
+| Discharges flagged | Logistic regression | Naive Bayes | Gradient boosting (5 features) | HOSPITAL | LACE | Random flagging |
+|---|---|---|---|---|---|---|
+| Top 10% (21 stays) | 6 (14%, PPV 29%) | 7 (17%, 34%) | 6 (14%, 29%) | 8 (20%, 40%) | 3 (7%, 14%) | 4 (10%, 20%) |
+| Top 20% (42 stays) | 14 (32%, PPV 32%) | 15 (34%, 35%) | 12 (29%, 30%) | 15 (34%, 35%) | 9 (20%, 21%) | 9 (20%, 20%) |
+| Top 30% (64 stays) | **22 (51%, PPV 34%)** | 21 (50%, 33%) | 19 (44%, 29%) | 19 (45%, 30%) | 16 (38%, 25%) | 13 (30%, 20%) |
+| Top 50% (106 stays) | **32 (75%, PPV 30%)** | 32 (75%, 31%) | 32 (75%, 30%) | 28 (66%, 27%) | 29 (68%, 27%) | 22 (50%, 20%) |
+| Predicted risk ≥ 20% | 29 of 43 from 92 flagged (67%, PPV 31%) | 31 from 98 (72%, 32%) | 27 (63%, 30%) | 25 from 88 (58%, 29%) | 27 from 98 (63%, 28%) | — |
 
 How to read it:
+- **Recall is capped by how many patients can be flagged.** Flagging anyone at or above the 20% base-rate risk catches about two-thirds of readmissions (67–72% for the logistic regression and Naive Bayes), at the cost of flagging about 45% of discharges.
+- **Gradient boosting catches slightly fewer** readmissions than the logistic regression at the top 20% and 30% (12 vs 14, 19 vs 22), and the same number at 10% and 50%.
 - At **small capacity (top 10–20%)**, HOSPITAL is as good as or slightly better than our models. Its points for recent admissions and long stays pick out the very highest-risk patients.
 - At **larger capacity (top 30–50%)**, the logistic regression catches more: 22 vs 19 readmissions at 30%, and 32 vs 28 at 50%.
 - **PPV stays around 30–35%.** About 1 in 3 flagged patients is readmitted, compared with 1 in 5 for random flagging.
@@ -148,7 +159,7 @@ The composite "readmission or death" outcome raises every model's AUROC by 0.01�
 1. Run the full MIMIC-IV with the same pipeline and validation, plus temporal validation by `anchor_year_group`.
 2. On the full data:
    - re-check feature selection (consider calcium and missingness indicators)
-   - try gradient boosting
+   - re-run gradient boosting, which has too few events here to beat the logistic regression; report recall for readmissions at the same cut-offs
    - exclude planned readmissions
    - try 7- and 90-day windows
 3. Fit competing-risk models (cause-specific or Fine–Gray) where post-discharge death is common: older patients, heart failure.
@@ -164,6 +175,7 @@ The composite "readmission or death" outcome raises every model's AUROC by 0.01�
 | `notebooks/04` | Baseline models vs LACE/HOSPITAL; missing-data check |
 | `notebooks/05` | Tuned ridge, recalibrated Naive Bayes, readmissions caught, decision curve |
 | `notebooks/06` | Death-handling sensitivity analyses, cumulative incidence |
+| `notebooks/07` | Gradient boosting on the 5 features and on all 62 candidates; readmissions caught; permutation importance |
 | `reports/` | Literature review with references |
 
 To reproduce, put the demo CSVs under `data/raw/` and run the commands below. `requirements-lock.txt` pins the exact versions used.
